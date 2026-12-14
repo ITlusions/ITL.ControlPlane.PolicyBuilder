@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "itl-policy-builder"
-version = "1.0.0"
+version = "1.0.1"
 description = "ITL Policy Builder - Fluent DSL for governance policies on ITL ControlPlane, Azure (ARM), and Kubernetes (Kyverno)"
 readme = "README.md"
 license = {text = "Apache-2.0"}
