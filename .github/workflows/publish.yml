@@ -1,0 +1,93 @@
+name: Build and publish itl-policy-builder
+
+# Publishes to ITlusions' Forgejo package registry (git.itlusions.com) with GitHub Actions'
+# own OIDC token. No stored credential: Forgejo trusts the token through the github-oidc
+# Authorized Integration for itl-policy-builder-ci (ITL.Forgejo, CIIntegration
+# itl-policy-builder-ci). The audience is read from the repo variable FORGEJO_OIDC_AUDIENCE,
+# which the reconciler keeps current.
+
+on:
+  push:
+    tags:
+      - "v*"
+
+env:
+  PACKAGE_NAME: itl-policy-builder
+  PYTHON_VERSION: "3.12"
+  FORGEJO_URL: https://git.itlusions.com
+  FORGEJO_ORG: ITlusions
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install build tools
+        run: python -m pip install --upgrade pip build twine
+
+      - name: Build package
+        run: python -m build --sdist --wheel --outdir dist/
+
+      - name: Check package metadata
+        run: python -m twine check dist/*
+
+      - name: Test install in a clean venv
+        run: |
+          python -m venv test-env
+          test-env/bin/pip install dist/*.whl
+          test-env/bin/python -c "import itl_policy_builder; print('import OK:', itl_policy_builder.__file__)"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    environment: production
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Publish to Forgejo via github-oidc
+        env:
+          FORGEJO_OIDC_AUDIENCE: ${{ vars.FORGEJO_OIDC_AUDIENCE }}
+        run: python .github/scripts/forgejo_github_oidc_upload.py
+
+      - name: Get a Forgejo OIDC token for the install verification below
+        id: forgejo_oidc_token
+        env:
+          FORGEJO_OIDC_AUDIENCE: ${{ vars.FORGEJO_OIDC_AUDIENCE }}
+        run: |
+          TOKEN=$(python .github/scripts/fetch_github_oidc_token.py)
+          echo "::add-mask::$TOKEN"
+          echo "token=$TOKEN" >> "$GITHUB_OUTPUT"
+
+      - name: Verify it installs from Forgejo
+        env:
+          FORGEJO_OIDC_TOKEN: ${{ steps.forgejo_oidc_token.outputs.token }}
+        run: |
+          python -m venv verify-env
+          verify-env/bin/pip install --upgrade pip
+          verify-env/bin/pip install \
+            --index-url "https://oidc:${FORGEJO_OIDC_TOKEN}@git.itlusions.com/api/packages/ITlusions/pypi/simple/" \
+            "${PACKAGE_NAME}==${GITHUB_REF_NAME#v}"
+          verify-env/bin/python -c "import itl_policy_builder; print('installed from Forgejo OK')"
